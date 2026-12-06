@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- WebRTC sets the audio mode while the rtc-viewer plays a session. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- Lets the app open YouTube or Spotify when a command arrives in the background. Granted once through
@@ -72,6 +74,17 @@
             android:launchMode="singleTask"
             android:taskAffinity=""
             android:theme="@style/Theme.PortOs.Surface" />
+
+        <!-- The rtc-viewer screen: a live WebRTC session, full screen. Started only by the app itself, in its own task
+             when a view is answered; Back and Home end the view, and the screen closes itself when the view ends. -->
+        <activity
+            android:name=".viewer.ViewerActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@style/Theme.PortOs.Player" />
 
         <!-- The player screen for play-uri, play-video and play-audio. Started only by PlaybackService, in its own
              task so closing it returns to the app that was showing; it closes itself when playback ends. -->

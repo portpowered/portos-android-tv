@@ -84,3 +84,19 @@ keep accepting older app versions, because installed TVs update late.
 - Replies to `get-surface` go to `POST /messages` with `context.correlationToken` copied; never over the WebSocket.
 - A gap in `context.sequence` is held 5 seconds, then the connector reconnects with `surfaceId`, `showId`,
   `lastSequence`.
+
+## RTC viewer (`viewer/`)
+
+- `ViewerController` is the only owner of a view's state. Its scope must run one task at a time (AppGraph gives it a
+  single-thread dispatcher): peer callbacks, timers and the hold all re-enter through `scope.launch`, and each checks
+  that its view is still `current`. Keep WebRTC behind `ViewerEngine`/`ViewerPeer`; the native library is not loaded in
+  unit tests, so `WebRtcViewerEngine` is the one file without a test.
+- The wire contract is in the README's "RTC viewer" section and the monorepo's `docs/design/2026-12-05-rtc-viewer.md`.
+  `ViewEnd`, `ViewFailure` and `ViewerState` names are the contract's spelling; `ViewerMessagesTest` pins the JSON.
+  Changing `reports.viewer` needs the plugin's strict report decoder released first.
+- A replacement must never publish `IDLE` in between (the activity finishes on `IDLE`); `start` ends the old view with
+  `publish = false`.
+- The activity ends the view in `onStop` unless it is finishing, so media never plays in the background. The sink in
+  `WebRtcViewerEngine` is process-wide and `ViewerActivity` points it at its renderer only while started.
+- `LeaseHold` clears OkHttp's call and read timeouts on purpose; the hold is expected to stay open for up to an hour.
+

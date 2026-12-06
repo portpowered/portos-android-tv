@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The rtc-viewer's title, shown for a few seconds at the start of a view. -->
+    <dimen name="viewer_title_margin">48dp</dimen>
+    <dimen name="viewer_title_padding">16dp</dimen>
+    <dimen name="viewer_title_text_size">28sp</dimen>
+</resources>

@@ -15,6 +15,7 @@ import com.portoperatingsystem.tv.control.AndroidDevice
 import com.portoperatingsystem.tv.control.InputCapabilities
 import com.portoperatingsystem.tv.control.isMuted
 import com.portoperatingsystem.tv.protocol.media.MediaIdentity
+import com.portoperatingsystem.tv.viewer.ViewerStatus
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonObject
 
@@ -28,7 +29,8 @@ internal class StateReporter(
     private val generativeUi: () -> JsonObject,
     private val launchableApps: () -> List<String>,
     private val inputCapabilities: () -> InputCapabilities,
-    private val onReported: (playing: Boolean) -> Unit = {}
+    private val onReported: (playing: Boolean) -> Unit = {},
+    private val viewer: () -> ViewerStatus = { ViewerStatus.IDLE }
 ) {
     @Volatile private var lastCommandAt = 0L
 
@@ -109,7 +111,8 @@ internal class StateReporter(
             mediaAccessAllowed = sessions != null,
             accessibilityEnabled = AccessibilitySetting.isEnabled(context),
             input = inputCapabilities(),
-            applications = launchableApps()
+            applications = launchableApps(),
+            viewer = viewer()
         )
     }
 

@@ -14,6 +14,7 @@ androidx-test-core = "1.6.1"
 androidx-test-runner = "1.6.2"
 zxing = "3.5.3"
 dadb = "2.0.0"
+stream-webrtc = "1.3.10"
 work = "2.10.0"
 media3 = "1.5.1"
 compose-bom = "2025.01.01"
@@ -32,6 +33,7 @@ firebase-bom = { module = "com.google.firebase:firebase-bom", version.ref = "fir
 firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 dadb = { module = "dev.mobile:dadb", version.ref = "dadb" }
+stream-webrtc-android = { module = "io.getstream:stream-webrtc-android", version.ref = "stream-webrtc" }
 androidx-work = { module = "androidx.work:work-runtime-ktx", version.ref = "work" }
 media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3" }
 media3-session = { module = "androidx.media3:media3-session", version.ref = "media3" }

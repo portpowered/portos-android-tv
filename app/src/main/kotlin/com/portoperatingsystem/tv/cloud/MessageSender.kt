@@ -1,6 +1,8 @@
 package com.portoperatingsystem.tv.cloud
 
 import com.portoperatingsystem.tv.auth.Session
+import com.portoperatingsystem.tv.viewer.ViewEnd
+import com.portoperatingsystem.tv.viewer.ViewFailure
 import java.util.UUID
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -10,7 +12,9 @@ import kotlinx.serialization.json.put
 internal object Messages {
     const val ANDROID_TV_NAMESPACE = "port1/systems/zero/plugins/android-tv"
     const val GENERATIVE_UI_NAMESPACE = "port1/systems/zero/capability-interfaces/generative-ui"
+    const val RTC_VIEWER_NAMESPACE = "port1/systems/zero/capability-interfaces/rtc-viewer"
     private const val VERSION = "1.0"
+    private const val MAX_FAILURE_MESSAGE = 256
 
     /** A state report or capability registration; [payload] is the report claims (no `iat`/`jti`). */
     fun reportState(deviceId: String, payload: JsonObject): JsonObject =
@@ -19,6 +23,55 @@ internal object Messages {
     /** The reply to a `get-surface`: the request's [correlationToken] rides in `context`. */
     fun getSurfaceResponse(deviceId: String, correlationToken: String, payload: JsonObject): JsonObject =
         message(GENERATIVE_UI_NAMESPACE, "get-surface-response", deviceId, payload, correlationToken)
+
+    /** The reply to a `view-session-with-offer`: the TV's [sdp] answer, correlated by the command's id. */
+    fun viewingAnswerGenerated(deviceId: String, commandId: String, viewId: String, sdp: String): JsonObject = message(
+        RTC_VIEWER_NAMESPACE,
+        "viewing-answer-generated",
+        deviceId,
+        buildJsonObject {
+            put("viewId", viewId)
+            put(
+                "answer",
+                buildJsonObject {
+                    put("format", "SDP")
+                    put("value", buildJsonObject { put("sdp", sdp) })
+                }
+            )
+        },
+        commandId
+    )
+
+    /** The failure reply to a `view-session-with-offer`; [message] is cut to the 256 characters the plugin takes. */
+    fun viewSessionFailed(
+        deviceId: String,
+        commandId: String,
+        viewId: String,
+        code: ViewFailure,
+        message: String
+    ): JsonObject = message(
+        ANDROID_TV_NAMESPACE,
+        "view-session-failed",
+        deviceId,
+        buildJsonObject {
+            put("viewId", viewId)
+            put("code", code.name)
+            put("message", message.take(MAX_FAILURE_MESSAGE))
+        },
+        commandId
+    )
+
+    /** The event that a view which had answered is over; it correlates with no command. */
+    fun viewingEnded(deviceId: String, viewId: String, reason: ViewEnd): JsonObject = message(
+        RTC_VIEWER_NAMESPACE,
+        "viewing-ended",
+        deviceId,
+        buildJsonObject {
+            put("viewId", viewId)
+            put("reason", reason.name)
+        },
+        correlationToken = null
+    )
 
     private fun message(
         namespace: String,
@@ -60,6 +113,17 @@ internal class MessageSender(
     /** Answers a `get-surface`. */
     fun replyToGetSurface(correlationToken: String, payload: JsonObject) =
         post(Messages.getSurfaceResponse(deviceId(), correlationToken, payload))
+
+    /** Answers a `view-session-with-offer`. */
+    fun viewingAnswerGenerated(commandId: String, viewId: String, sdp: String) =
+        post(Messages.viewingAnswerGenerated(deviceId(), commandId, viewId, sdp))
+
+    /** Tells Port OS that a `view-session-with-offer` could not be answered. */
+    fun viewSessionFailed(commandId: String, viewId: String, code: ViewFailure, message: String) =
+        post(Messages.viewSessionFailed(deviceId(), commandId, viewId, code, message))
+
+    /** Tells Port OS that a view that had answered has ended. */
+    fun viewingEnded(viewId: String, reason: ViewEnd) = post(Messages.viewingEnded(deviceId(), viewId, reason))
 
     // A retry of one message reuses its Idempotency-Key, so the server delivers it once.
     private fun post(message: JsonObject) {

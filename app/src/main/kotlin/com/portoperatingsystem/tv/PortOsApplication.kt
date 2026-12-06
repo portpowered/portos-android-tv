@@ -56,6 +56,13 @@ import com.portoperatingsystem.tv.surface.SurfaceEffects
 import com.portoperatingsystem.tv.surface.gateway.GatewayConnector
 import com.portoperatingsystem.tv.surface.gateway.TokenSource
 import com.portoperatingsystem.tv.surface.render.HttpImageSource
+import com.portoperatingsystem.tv.viewer.LeaseHold
+import com.portoperatingsystem.tv.viewer.SenderOutbox
+import com.portoperatingsystem.tv.viewer.ViewerActivity
+import com.portoperatingsystem.tv.viewer.ViewerController
+import com.portoperatingsystem.tv.viewer.ViewerEffects
+import com.portoperatingsystem.tv.viewer.ViewerFrame
+import com.portoperatingsystem.tv.viewer.WebRtcViewerEngine
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -64,6 +71,7 @@ import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.JsonObject
 import okhttp3.OkHttpClient
@@ -140,7 +148,8 @@ internal class AppGraph(private val context: Context) {
             probeAdbSoon()
             input.capabilities()
         },
-        onReported = { playing -> playingReports.update(playing) }
+        onReported = { playing -> playingReports.update(playing) },
+        viewer = { viewer.status.value }
     )
 
     init {
@@ -196,6 +205,27 @@ internal class AppGraph(private val context: Context) {
         onGap = { gateway.reconnect() }
     )
 
+    /** WebRTC for the rtc-viewer; the viewer screen draws with its EGL context and video sink. */
+    val viewerEngine = WebRtcViewerEngine(context, gatewayScope)
+
+    // One thread for the viewer's messages (the answer must reach Port OS before the view's end) and its hold.
+    private val viewerPosts = Executors.newSingleThreadExecutor()
+
+    /** The one live view the TV plays, driven by the gateway's `rtc-viewer` messages. */
+    val viewer = ViewerController(
+        scope = CoroutineScope(SupervisorJob() + Executors.newSingleThreadExecutor().asCoroutineDispatcher()),
+        engine = viewerEngine,
+        outbox = SenderOutbox(sender, viewerPosts),
+        holds = LeaseHold(http, BuildConfig.API_BASE_URL, { session.accessToken() }, viewerPosts),
+        effects = object : ViewerEffects {
+            override fun canShow() = device.canLaunchFromBackground()
+
+            override fun show() = context.startActivity(ViewerActivity.intent(context))
+
+            override fun stateChanged() = requestReport()
+        }
+    )
+
     /** The WebSocket to the device gateway; connects on start and on an FCM `generative-ui/connect`. */
     val gateway = GatewayConnector(
         http = http,
@@ -203,9 +233,15 @@ internal class AppGraph(private val context: Context) {
         authLinkId = { session.authLinkId },
         tokens = TokenSource { forceRefresh -> session.accessToken(forceRefresh) },
         position = surface::position,
-        onText = { text -> GatewayMessage.parse(text)?.let(surface::receive) },
+        onText = ::route,
         scope = gatewayScope
     )
+
+    // A gateway frame is an rtc-viewer command or a generative-ui message; anything else is not for this app.
+    private fun route(text: String) {
+        val command = ViewerFrame.parse(text)
+        if (command != null) viewer.receive(command) else GatewayMessage.parse(text)?.let(surface::receive)
+    }
 
     /** Connects to the gateway unless already connected; does nothing until the TV is paired. */
     fun connectGateway() {

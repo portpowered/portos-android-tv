@@ -1,6 +1,7 @@
 package com.portoperatingsystem.tv.state
 
 import com.portoperatingsystem.tv.control.InputCapabilities
+import com.portoperatingsystem.tv.viewer.ViewerStatus
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -60,7 +61,9 @@ internal data class StateSnapshot(
     val input: InputCapabilities,
     val applications: List<String>? = null,
     /** The `generativeUi` registration: on the first report after the app starts, then every 24 hours. */
-    val generativeUi: JsonObject? = null
+    val generativeUi: JsonObject? = null,
+    /** The rtc-viewer: always reported, so the plugin can tell an idle viewer from an app that predates it. */
+    val viewer: ViewerStatus = ViewerStatus.IDLE
 ) {
     /** The `report-state` payload pushed to `POST /messages` (protocol in the README). */
     fun payload(requestId: String? = null, outcome: CommandOutcome? = null): JsonObject = buildJsonObject {
@@ -90,6 +93,7 @@ internal data class StateSnapshot(
                 }
                 applications?.let { put("applications", JsonArray(it.map(::JsonPrimitive))) }
                 generativeUi?.let { put("generativeUi", it) }
+                put("viewer", viewerClaim())
                 put("volume", volumePercent)
                 put("muted", muted)
                 put(
@@ -110,5 +114,10 @@ internal data class StateSnapshot(
             }
         )
         outcome?.let { put("outcome", it.claim()) }
+    }
+
+    private fun viewerClaim(): JsonObject = buildJsonObject {
+        put("state", viewer.state.name)
+        viewer.viewId?.let { put("viewId", it) }
     }
 }

@@ -347,6 +347,56 @@ registers its display capability (size, density, supported components) when it c
   (`MONOREPO=/path`) and records its commit and SHA-256 in the header. `TokensTest` fails if the vendored file was
   edited by hand.
 
+## RTC viewer (live WebRTC video)
+
+The `rtc-viewer` capability shows a live WebRTC session full screen (for example a camera). The TV knows nothing
+about the source: it takes a full SDP offer, answers it, plays video (hardware H.264) and audio (Opus), and holds a
+Port OS message request open for as long as the view lasts. Design: `docs/design/2026-12-05-rtc-viewer.md` in the
+Port OS monorepo. Sizes: the WebRTC library adds about 18 MB of native code, so the app ships `armeabi-v7a` and
+`arm64-v8a` only.
+
+**Plugin to app**, a device-gateway frame (`now` delivery) in the namespace
+`port1/systems/zero/capability-interfaces/rtc-viewer`, handled next to the generative-UI frames:
+
+```json
+{ "header": { "namespace": "port1/systems/zero/capability-interfaces/rtc-viewer", "name": "view-session-with-offer",
+              "version": "1.0", "id": "<command id>" },
+  "target": { "type": "ROUTE", "value": "<device id>" },
+  "payload": { "viewId": "…", "offer": { "format": "SDP", "value": "v=0…" },
+               "sessionLease": { "messageRequest": "<message request id>" }, "title": "Front door", "maxDuration": 3600 } }
+```
+
+`viewId` is 1 to 64 characters; `title` and `maxDuration` (1 to 3600 seconds, default 3600) are optional.
+`stop-viewing` has the same envelope and `payload: {"viewId": "…"}`; it expects no reply, and an unknown `viewId` is
+ignored. A new `view-session-with-offer` replaces the current view.
+
+**App to plugin**, `POST /messages` (the usual envelope, with the command id as `context.correlationToken` where
+shown):
+
+| Message | When | Payload |
+| --- | --- | --- |
+| `rtc-viewer` `viewing-answer-generated`, correlated | ICE gathering completed (the answer carries every candidate; no trickle) | `{"viewId", "answer": {"format": "SDP", "value": {"sdp": "…"}}}` |
+| `android-tv` `view-session-failed`, correlated | The offer could not be answered | `{"viewId", "code": "OFFER_REJECTED" \| "ANSWER_TIMEOUT", "message"}` (message at most 256 characters) |
+| `rtc-viewer` `viewing-ended`, not correlated | A view that had answered ended | `{"viewId", "reason"}` |
+
+`OFFER_REJECTED` covers a payload that fails validation, an offer WebRTC cannot parse or that has no stream to
+receive, a TV that may not open a screen from the background (`make setup-tv`), and a view replaced before it
+answered. `ANSWER_TIMEOUT` is ICE gathering still running 5 seconds after the command. `INVALID_LEASE` is part of the
+contract but never sent: the answer goes out before the hold opens, so a lease the server refuses ends the view with
+`SESSION_ENDED`.
+
+`reason` is one of `STOPPED_BY_USER` (Back or Home on the remote, or anything that stops the viewer screen),
+`STOPPED_BY_REQUEST` (`stop-viewing`), `SESSION_ENDED` (the hold returned), `CONNECTION_LOST` (ICE or the peer failed,
+or no media for 15 seconds after connecting), `MAX_DURATION` and `REPLACED`.
+
+**The hold.** After the answer is posted the app opens `GET {apiBase}/message-requests/{messageRequest}/hold` with its
+access token and no timeout, and keeps it open while the view lasts. Any response, of any status, or any failure ends
+the view with `SESSION_ENDED`; ending the view any other way cancels the call.
+
+**State.** Every report carries `reports.viewer`: `{"state": "IDLE" | "CONNECTING" | "PLAYING"}` plus `viewId` unless
+`IDLE`. `CONNECTING` runs from the command until media arrives. A report is sent whenever the state changes. The
+plugin decodes report claims strictly, so the plugin release that knows `viewer` must deploy before this app release.
+
 ## Layout
 
 ```
