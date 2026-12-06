@@ -63,7 +63,9 @@ internal data class StateSnapshot(
     /** The `generativeUi` registration: on the first report after the app starts, then every 24 hours. */
     val generativeUi: JsonObject? = null,
     /** The rtc-viewer: always reported, so the plugin can tell an idle viewer from an app that predates it. */
-    val viewer: ViewerStatus = ViewerStatus.IDLE
+    val viewer: ViewerStatus = ViewerStatus.IDLE,
+    /** Whether the rtc-viewer can send the TV's microphone: the TV has one and RECORD_AUDIO is granted. */
+    val viewerMicrophone: Boolean = false
 ) {
     /** The `report-state` payload pushed to `POST /messages` (protocol in the README). */
     fun payload(requestId: String? = null, outcome: CommandOutcome? = null): JsonObject = buildJsonObject {
@@ -119,5 +121,6 @@ internal data class StateSnapshot(
     private fun viewerClaim(): JsonObject = buildJsonObject {
         put("state", viewer.state.name)
         viewer.viewId?.let { put("viewId", it) }
+        put("microphone", viewerMicrophone)
     }
 }

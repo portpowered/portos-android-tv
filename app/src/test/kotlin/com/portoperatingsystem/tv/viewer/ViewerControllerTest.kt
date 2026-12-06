@@ -142,6 +142,23 @@ class ViewerControllerTest {
     }
 
     @Test
+    fun anOfferWithoutALeaseHoldsNothingAndPlaysUntilStopped() = runTest {
+        val viewer = controller()
+        val unleased = request().let { it.copy(request = it.request.copy(messageRequest = null)) }
+
+        answered(viewer, unleased)
+        engine.events[0].connected()
+        engine.events[0].mediaFlowing()
+        runCurrent()
+
+        assertTrue(holds.holds.isEmpty())
+        assertEquals(ViewerState.PLAYING, viewer.status.value.state)
+        viewer.receive(ViewerFrame.Stop("view-1"))
+        runCurrent()
+        assertEquals(ViewerStatus.IDLE, viewer.status.value)
+    }
+
+    @Test
     fun mediaMakesTheViewPlayingAndAReportIsAskedFor() = runTest {
         val viewer = controller()
         answered(viewer)

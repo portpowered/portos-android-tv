@@ -136,7 +136,9 @@ internal class ViewerController(
             drop(view)
             return
         }
-        view.hold = holds.open(view.request.messageRequest) {
+        // A peer that is not a Port OS shared session sends no lease: there is nothing to hold.
+        val lease = view.request.messageRequest ?: return
+        view.hold = holds.open(lease) {
             scope.launch { if (current === view) end(view, ViewEnd.SESSION_ENDED) }
         }
     }

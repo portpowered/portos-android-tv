@@ -1,11 +1,15 @@
 package com.portoperatingsystem.tv.viewer
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.media.MediaRecorder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.webrtc.AudioSource
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
@@ -13,6 +17,7 @@ import org.webrtc.EglBase
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
+import org.webrtc.MediaStreamTrack
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtpReceiver
@@ -55,10 +60,34 @@ internal abstract class IgnoringObserver : PeerConnection.Observer {
 }
 
 /**
+ * The direction the TV answers an offer's audio with: it sends its microphone only when the offer asks to receive
+ * audio (`sendrecv` or `recvonly`) and the TV has a microphone it may open; otherwise it only receives. Null when
+ * the TV sends nothing. [offerSdp]'s first audio section decides; a section without a direction is `sendrecv`.
+ */
+internal fun microphoneDirection(offerSdp: String, microphone: Boolean): RtpTransceiver.RtpTransceiverDirection? {
+    if (!microphone) return null
+    val audio = offerSdp.lines().map { it.trimEnd('\r') }.dropWhile { !it.startsWith("m=audio") }
+    if (audio.isEmpty()) return null
+    val section = listOf(audio.first()) + audio.drop(1).takeWhile { !it.startsWith("m=") }
+    return when {
+        "a=recvonly" in section -> RtpTransceiver.RtpTransceiverDirection.SEND_ONLY
+        "a=sendonly" in section || "a=inactive" in section -> null
+        else -> RtpTransceiver.RtpTransceiverDirection.SEND_RECV
+    }
+}
+
+/** Whether the TV has a microphone and the app may record from it (RECORD_AUDIO is granted in the TV's settings). */
+internal fun Context.microphoneAvailable(): Boolean =
+    packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE) &&
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+/**
  * The real WebRTC behind [ViewerEngine] (the native library is not loaded in unit tests, so the state machine is
  * tested against a fake). Each view gets its own factory with hardware video decoding, [JavaAudioDeviceModule] audio
- * and a unified-plan, receive-only peer connection; [egl] and [sink] outlive the views because the viewer screen
- * draws with them. Stats are polled every [STATS_MILLIS] to tell the controller that media is arriving.
+ * and a unified-plan peer connection that receives what the offer sends and, when the offer asks for audio and the
+ * TV has a microphone ([microphoneDirection]), sends the microphone with echo cancellation; [egl] and [sink] outlive
+ * the views because the viewer screen draws with them. Stats are polled every [STATS_MILLIS] to tell the controller
+ * that media is arriving.
  */
 internal class WebRtcViewerEngine(private val context: Context, private val scope: CoroutineScope) : ViewerEngine {
     /** The EGL context the decoders and the viewer screen's renderer share. */
@@ -83,6 +112,7 @@ internal class WebRtcViewerEngine(private val context: Context, private val scop
 
     private companion object {
         const val STATS_MILLIS = 2_000L
+        const val MICROPHONE_TRACK = "microphone"
     }
 
     /** One view's peer connection. Every call comes from the controller's thread. */
@@ -94,13 +124,24 @@ internal class WebRtcViewerEngine(private val context: Context, private val scop
         private val scope: CoroutineScope
     ) : IgnoringObserver(),
         ViewerPeer {
-        private val audio = JavaAudioDeviceModule.builder(context).createAudioDeviceModule()
+        private val microphone = context.microphoneAvailable()
+
+        // Voice-communication capture with the platform's echo canceller and noise suppressor where the TV has them;
+        // WebRTC's own echo cancellation runs on the capture as well (see sendMicrophone), so the TV's speakers
+        // playing the far end are not sent back to it.
+        private val audio = JavaAudioDeviceModule.builder(context)
+            .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+            .setUseHardwareAcousticEchoCanceler(true)
+            .setUseHardwareNoiseSuppressor(true)
+            .createAudioDeviceModule()
         private val factory = PeerConnectionFactory.builder()
             .setAudioDeviceModule(audio)
             .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl.eglBaseContext))
             .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
             .createPeerConnectionFactory()
         private val tracks = mutableListOf<VideoTrack>()
+        private var microphoneSource: AudioSource? = null
+        private var offerSdp = ""
 
         @Volatile private var connection: PeerConnection? = null
         private var stats: Job? = null
@@ -119,6 +160,7 @@ internal class WebRtcViewerEngine(private val context: Context, private val scop
                 return
             }
             connection = created
+            offerSdp = offer
             created.setRemoteDescription(
                 Step("set the offer") { answerOffer(created) },
                 SessionDescription(SessionDescription.Type.OFFER, offer)
@@ -131,12 +173,28 @@ internal class WebRtcViewerEngine(private val context: Context, private val scop
                 events.rejected("the offer has no stream the viewer can receive")
                 return
             }
+            microphoneDirection(offerSdp, microphone)?.let { sendMicrophone(created, it) }
             created.createAnswer(
                 Step("create the answer") { description ->
                     created.setLocalDescription(Step("set the answer") {}, requireNotNull(description))
                 },
                 MediaConstraints()
             )
+        }
+
+        // Puts the microphone on the offer's first audio transceiver, which otherwise answers receive-only.
+        private fun sendMicrophone(created: PeerConnection, direction: RtpTransceiver.RtpTransceiverDirection) {
+            val transceiver = created.transceivers.firstOrNull {
+                it.mediaType == MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO
+            } ?: return
+            val constraints = MediaConstraints().apply {
+                listOf("googEchoCancellation", "googNoiseSuppression", "googAutoGainControl", "googHighpassFilter")
+                    .forEach { mandatory += MediaConstraints.KeyValuePair(it, "true") }
+            }
+            val source = factory.createAudioSource(constraints).also { microphoneSource = it }
+            // The sender owns the track and disposes it with the connection; the source is disposed in close.
+            transceiver.sender.setTrack(factory.createAudioTrack(MICROPHONE_TRACK, source), true)
+            transceiver.direction = direction
         }
 
         override fun close() {
@@ -148,6 +206,8 @@ internal class WebRtcViewerEngine(private val context: Context, private val scop
             connection?.close()
             connection?.dispose()
             connection = null
+            microphoneSource?.dispose()
+            microphoneSource = null
             factory.dispose()
             audio.release()
         }

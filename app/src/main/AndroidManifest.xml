@@ -8,12 +8,17 @@
         android:required="true"
         tools:ignore="UnsupportedChromeOsHardware" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <!-- RECORD_AUDIO would otherwise make a microphone a requirement; most TVs have none. -->
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- WebRTC sets the audio mode while the rtc-viewer plays a session. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- The rtc-viewer sends the TV's microphone when an offer asks for audio, on a TV that has one. A runtime
+         permission: granted in the TV's app settings or through adb (make setup-tv); the app never prompts. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- Lets the app open YouTube or Spotify when a command arrives in the background. Granted once through
