@@ -362,12 +362,15 @@ Port OS monorepo. Sizes: the WebRTC library adds about 18 MB of native code, so 
 { "header": { "namespace": "port1/systems/zero/capability-interfaces/rtc-viewer", "name": "view-session-with-offer",
               "version": "1.0", "id": "<command id>" },
   "target": { "type": "ROUTE", "value": "<device id>" },
-  "payload": { "viewId": "…", "offer": { "format": "SDP", "value": "v=0…" },
+  "payload": { "viewId": "â€¦", "offer": { "format": "SDP", "value": "v=0â€¦" },
                "sessionLease": { "messageRequest": "<message request id>" }, "title": "Front door", "maxDuration": 3600 } }
 ```
 
 `viewId` is 1 to 64 characters; `title` and `maxDuration` (1 to 3600 seconds, default 3600) are optional.
-`stop-viewing` has the same envelope and `payload: {"viewId": "…"}`; it expects no reply, and an unknown `viewId` is
+`sessionLease` is optional too: a Port OS session (a shared camera) sends one and the app holds it, while any other
+WebRTC peer (an agent on a computer, say) sends none and the view lasts until it ends another way. A `sessionLease`
+that is sent must carry `messageRequest`.
+`stop-viewing` has the same envelope and `payload: {"viewId": "â€¦"}`; it expects no reply, and an unknown `viewId` is
 ignored. A new `view-session-with-offer` replaces the current view.
 
 **App to plugin**, `POST /messages` (the usual envelope, with the command id as `context.correlationToken` where
@@ -375,7 +378,7 @@ shown):
 
 | Message | When | Payload |
 | --- | --- | --- |
-| `rtc-viewer` `viewing-answer-generated`, correlated | ICE gathering completed (the answer carries every candidate; no trickle) | `{"viewId", "answer": {"format": "SDP", "value": {"sdp": "…"}}}` |
+| `rtc-viewer` `viewing-answer-generated`, correlated | ICE gathering completed (the answer carries every candidate; no trickle) | `{"viewId", "answer": {"format": "SDP", "value": {"sdp": "â€¦"}}}` |
 | `android-tv` `view-session-failed`, correlated | The offer could not be answered | `{"viewId", "code": "OFFER_REJECTED" \| "ANSWER_TIMEOUT", "message"}` (message at most 256 characters) |
 | `rtc-viewer` `viewing-ended`, not correlated | A view that had answered ended | `{"viewId", "reason"}` |
 
@@ -389,12 +392,21 @@ contract but never sent: the answer goes out before the hold opens, so a lease t
 `STOPPED_BY_REQUEST` (`stop-viewing`), `SESSION_ENDED` (the hold returned), `CONNECTION_LOST` (ICE or the peer failed,
 or no media for 15 seconds after connecting), `MAX_DURATION` and `REPLACED`.
 
-**The hold.** After the answer is posted the app opens `GET {apiBase}/message-requests/{messageRequest}/hold` with its
-access token and no timeout, and keeps it open while the view lasts. Any response, of any status, or any failure ends
+**Directions.** The offer decides what flows. The TV receives every stream the offer sends. Its microphone goes back
+only when the offer's first audio section asks to receive (`sendrecv` or `recvonly`, or no direction line) and the TV
+has a microphone with `RECORD_AUDIO` granted (`make setup-tv` grants it where there is one). The capture is
+voice-communication audio with the platform's echo canceller and noise suppressor plus WebRTC's own echo
+cancellation, so the far end's voice playing on the TV's speakers is not sent back. A TV without a microphone answers
+audio `recvonly`.
+
+**The hold.** A view whose offer came with a `sessionLease` holds it: after the answer is posted the app opens
+`GET {apiBase}/message-requests/{messageRequest}/hold` with its access token and no timeout, and keeps it open while
+the view lasts. Any response, of any status, or any failure ends
 the view with `SESSION_ENDED`; ending the view any other way cancels the call.
 
 **State.** Every report carries `reports.viewer`: `{"state": "IDLE" | "CONNECTING" | "PLAYING"}` plus `viewId` unless
-`IDLE`. `CONNECTING` runs from the command until media arrives. A report is sent whenever the state changes. The
+`IDLE`, and from 0.11.0 `microphone` (whether the TV can send its microphone; the plugin then declares a `SENDRECV`
+audio stream). `CONNECTING` runs from the command until media arrives. A report is sent whenever the state changes. The
 plugin decodes report claims strictly, so the plugin release that knows `viewer` must deploy before this app release.
 
 ## Layout

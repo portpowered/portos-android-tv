@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.0
+
+- rtc-viewer duplex audio: when an offer's audio asks to receive (`sendrecv` or `recvonly`) and the TV has a
+  microphone with `RECORD_AUDIO` granted, the answer sends the microphone back, captured as voice communication with
+  echo cancellation and noise suppression. The offer decides the directions; a TV without a microphone answers audio
+  `recvonly`. `make setup-tv` grants `RECORD_AUDIO` on a TV that has a microphone.
+- `sessionLease` is optional: an offer from a WebRTC peer that is not a Port OS session (an agent on a computer, say)
+  plays without a hold.
+- `reports.viewer` carries `microphone`. The Port OS plugin that knows it must deploy before this app.
+- The README's stray Windows-1252 ellipses are UTF-8 again.
+
 ## 0.10.0
 
 - rtc-viewer: the TV answers a full WebRTC SDP offer that arrives over the device gateway, plays the stream full

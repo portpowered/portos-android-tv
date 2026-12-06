@@ -13,8 +13,12 @@ internal data class ViewRequest(
     val commandId: String,
     val viewId: String,
     val offerSdp: String,
-    /** The id of the message request the TV holds while it plays. */
-    val messageRequest: String,
+    /**
+     * The id of the message request the TV holds while it plays, from the offer's `sessionLease`. Null when the
+     * offer comes from a peer that is not a Port OS shared session: nothing is held, and the view lasts until
+     * `stop-viewing`, `maxDuration`, the user or a lost connection ends it.
+     */
+    val messageRequest: String?,
     val title: String?,
     val maxDurationSeconds: Int
 )
@@ -74,7 +78,7 @@ internal sealed interface ViewerFrame {
             commandId = commandId,
             viewId = viewId,
             offerSdp = checkNotNull((payload["offer"] as JsonObject)["value"].string()),
-            messageRequest = checkNotNull((payload["sessionLease"] as JsonObject)["messageRequest"].string()),
+            messageRequest = (payload["sessionLease"] as? JsonObject)?.get("messageRequest").string(),
             title = payload["title"].string(),
             maxDurationSeconds = payload["maxDuration"].int() ?: DEFAULT_MAX_DURATION_SECONDS
         )
@@ -89,8 +93,8 @@ internal sealed interface ViewerFrame {
                 viewId == null || viewId.length !in 1..MAX_VIEW_ID -> "viewId must be 1 to $MAX_VIEW_ID characters"
                 offer == null || offer["format"].string() != "SDP" -> "offer must be an SDP offer"
                 offer["value"].string().isNullOrEmpty() -> "offer.value must be the SDP text"
-                lease == null || lease["messageRequest"].string().isNullOrEmpty() ->
-                    "sessionLease.messageRequest is required"
+                "sessionLease" in payload && (lease == null || lease["messageRequest"].string().isNullOrEmpty()) ->
+                    "sessionLease.messageRequest is required when sessionLease is sent"
                 "title" in payload && payload["title"].string() == null -> "title must be a string"
                 maxDuration != null && maxDuration.int()?.let { it in 1..DEFAULT_MAX_DURATION_SECONDS } != true ->
                     "maxDuration must be 1 to $DEFAULT_MAX_DURATION_SECONDS seconds"

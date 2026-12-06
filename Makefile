@@ -8,7 +8,8 @@
 #   make test-device      instrumented tests on the connected emulator or TV (ADB_SERIAL)
 #   make install          install the debug APK on ADB_SERIAL
 #   make sync-tokens      vendor PortosTokens.kt from a monorepo checkout (MONOREPO=path), recording its commit
-#   make setup-tv         grant the one-time permissions (background launch, media sessions, accessibility service)
+#   make setup-tv         grant the one-time permissions (background launch, media sessions, accessibility service,
+#                         the microphone on a TV that has one)
 #   make release          signed release APK (needs the signing key, see deploy)
 #   make deploy           release + upload to the downloads bucket
 #   make record-screenshots  re-record the renderer's screenshot goldens (app/src/test/screenshots)
@@ -57,6 +58,7 @@ setup-tv:
 	$(ADB) shell appops set $(PACKAGE) SYSTEM_ALERT_WINDOW allow
 	$(ADB) shell cmd notification allow_listener $(PACKAGE)/$(PACKAGE).state.MediaSessionListener
 	bash scripts/enable-accessibility.sh $(PACKAGE) "$(ADB_SERIAL)"
+	$(ADB) shell 'if pm list features | grep -q android.hardware.microphone; then pm grant $(PACKAGE) android.permission.RECORD_AUDIO; fi'
 
 release:
 	bash scripts/release.sh $(ENV)

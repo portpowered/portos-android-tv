@@ -16,6 +16,7 @@ import com.portoperatingsystem.tv.control.InputCapabilities
 import com.portoperatingsystem.tv.control.isMuted
 import com.portoperatingsystem.tv.protocol.media.MediaIdentity
 import com.portoperatingsystem.tv.viewer.ViewerStatus
+import com.portoperatingsystem.tv.viewer.microphoneAvailable
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonObject
 
@@ -112,7 +113,8 @@ internal class StateReporter(
             accessibilityEnabled = AccessibilitySetting.isEnabled(context),
             input = inputCapabilities(),
             applications = launchableApps(),
-            viewer = viewer()
+            viewer = viewer(),
+            viewerMicrophone = context.microphoneAvailable()
         )
     }
 

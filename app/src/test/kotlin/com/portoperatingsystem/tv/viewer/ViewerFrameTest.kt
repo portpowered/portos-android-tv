@@ -114,11 +114,15 @@ class ViewerFrameTest {
     }
 
     @Test
-    fun theSessionLeaseNeedsAMessageRequest() {
-        assertTrue(
-            rejected(valid.replace(",\"sessionLease\":{\"messageRequest\":\"req-1\"}", "")).message
-                .contains("sessionLease")
-        )
+    fun anOfferWithoutALeaseIsAcceptedAndHoldsNothing() {
+        val unleased = valid.replace(",\"sessionLease\":{\"messageRequest\":\"req-1\"}", "")
+        assertNull(assertIs<ViewerFrame.View>(ViewerFrame.parse(frame(unleased))).request.messageRequest)
+    }
+
+    @Test
+    fun aSessionLeaseThatIsSentNeedsAMessageRequest() {
+        assertTrue(rejected(valid.replace("{\"messageRequest\":\"req-1\"}", "{}")).message.contains("sessionLease"))
+        assertTrue(rejected(valid.replace("{\"messageRequest\":\"req-1\"}", "7")).message.contains("sessionLease"))
         assertTrue(rejected(valid.replace("\"req-1\"", "\"\"")).message.contains("sessionLease"))
         assertTrue(rejected(valid.replace("\"req-1\"", "4")).message.contains("sessionLease"))
     }
