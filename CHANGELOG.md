@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.0
+
+- rtc-viewer: the TV answers a full WebRTC SDP offer that arrives over the device gateway, plays the stream full
+  screen with hardware H.264 and Opus, and holds the session's message request open while it plays. It replies with
+  `viewing-answer-generated` or `view-session-failed` and reports `viewing-ended`; Back, Home, `stop-viewing`,
+  `maxDuration`, a lost connection or the end of the session end a view. See the README's "RTC viewer" section.
+- State reports carry `reports.viewer` (`IDLE`, `CONNECTING`, `PLAYING`, with the `viewId`). The Port OS plugin must
+  be released with the matching decoder before this app.
+- The app ships `armeabi-v7a` and `arm64-v8a` native code only (the WebRTC library adds about 18 MB).
+
 ## 0.9.0
 
 - Generative UI: the TV holds a WebSocket to the device gateway and renders A2UI v1.0 surfaces (Text, Image, Icon,

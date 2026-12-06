@@ -13,4 +13,7 @@
     <issue id="MissingTranslation" severity="ignore" />
     <!-- SYSTEM_ALERT_WINDOW is required for background launches; see README "Installing on a TV". -->
     <issue id="SystemPermissionTypo" severity="error" />
+    <!-- The app is for TVs (the manifest requires leanback) and ships the two ARM ABIs the paired TVs run, because the
+         WebRTC library's native code is 6 to 12 MB per ABI. ChromeOS is not a target. -->
+    <issue id="ChromeOsAbiSupport" severity="ignore" />
 </lint>

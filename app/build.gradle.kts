@@ -24,9 +24,14 @@ android {
         applicationId = "com.portoperatingsystem.tv"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "0.9.3"
+        versionCode = 24
+        versionName = "0.10.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // The WebRTC library ships native code per ABI (about 6.6 MB for armeabi-v7a, 18 MB for both). No x86 TV is
+        // paired, so the app carries the two ARM ABIs only.
+        ndk {
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a")
+        }
     }
 
     flavorDimensions += "environment"
@@ -137,6 +142,7 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.zxing.core)
     implementation(libs.dadb)
+    implementation(libs.stream.webrtc.android)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test)
