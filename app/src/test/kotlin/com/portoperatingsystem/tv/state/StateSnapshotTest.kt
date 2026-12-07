@@ -31,7 +31,7 @@ class StateSnapshotTest {
                   "playbackState":"PLAYING",
                   "nowPlaying":{"active":true,"app":"com.google.android.youtube.tv","name":"Song","artist":"Artist",
                     "positionMs":1234},
-                  "viewer":{"state":"IDLE","microphone":false},
+                  "viewer":{"state":"IDLE","microphone":false,"viewerOffer":true},
                   "volume":40,"muted":false,
                   "input":{"touch":true,"directionalKeys":false},
                   "connectivity":{"backgroundLaunchAllowed":true,"mediaAccessAllowed":true,
@@ -58,7 +58,7 @@ class StateSnapshotTest {
         )
         val reports = snapshot.payload().getValue("reports").jsonObject
         assertEquals(
-            Json.parseToJsonElement("""{"state":"PLAYING","viewId":"view-1","microphone":false}"""),
+            Json.parseToJsonElement("""{"state":"PLAYING","viewId":"view-1","microphone":false,"viewerOffer":true}"""),
             reports.getValue("viewer")
         )
     }
@@ -100,7 +100,7 @@ class StateSnapshotTest {
         assertEquals(
             Json.parseToJsonElement(
                 """
-                {"sampledAtMs":5123,"reports":{"viewer":{"state":"IDLE","microphone":false},"volume":0,"muted":true,
+                {"sampledAtMs":5123,"reports":{"viewer":{"state":"IDLE","microphone":false,"viewerOffer":true},"volume":0,"muted":true,
                   "input":{"touch":false,"directionalKeys":false},
                   "connectivity":{"backgroundLaunchAllowed":false,"mediaAccessAllowed":false,
                     "accessibilityEnabled":false}}}

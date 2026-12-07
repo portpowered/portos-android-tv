@@ -1,7 +1,11 @@
 package com.portoperatingsystem.tv.viewer
 
-/** Why a `view-session-with-offer` could not be answered (`view-session-failed`'s `code`). */
-internal enum class ViewFailure { OFFER_REJECTED, ANSWER_TIMEOUT, INVALID_LEASE }
+/**
+ * Why a command could not be carried out (`view-session-failed`'s `code`). `OFFER_TIMEOUT` is a
+ * `view-session-for-answer` whose ICE gathering did not finish; `ANSWER_REJECTED` is a `complete-viewing-with-answer`
+ * that names no offered view waiting for an answer, or whose answer does not apply.
+ */
+internal enum class ViewFailure { OFFER_REJECTED, ANSWER_TIMEOUT, INVALID_LEASE, OFFER_TIMEOUT, ANSWER_REJECTED }
 
 /** Why a view that had answered is over (`viewing-ended`'s `reason`). */
 internal enum class ViewEnd {
@@ -10,7 +14,10 @@ internal enum class ViewEnd {
     SESSION_ENDED,
     CONNECTION_LOST,
     MAX_DURATION,
-    REPLACED
+    REPLACED,
+
+    /** An offered view whose answer did not arrive in time. */
+    NO_ANSWER
 }
 
 /** The `viewing-state` the TV reports. */
@@ -29,10 +36,25 @@ internal interface ViewerPeer {
     fun close()
 }
 
+/** The peer of a view the TV offered: it takes the caller's answer and sends text on its data channels. */
+internal interface OfferedPeer : ViewerPeer {
+    /** Applies the caller's full answer; the outcome is [PeerEvents.answerApplied] or [PeerEvents.rejected]. */
+    fun applyAnswer(sdp: String)
+
+    /** Sends [data] as one text message on the open channel labelled [channel]; false without such a channel. */
+    fun send(channel: String, data: String): Boolean
+}
+
 /** What a [ViewerPeer] reports. Called from any thread; the controller serializes them. */
 internal interface PeerEvents {
     /** ICE gathering completed: the full answer, with every candidate. */
     fun answered(sdp: String)
+
+    /** ICE gathering completed on an offered view: the full offer, with every candidate. */
+    fun offered(sdp: String)
+
+    /** The caller's answer was applied to an offered view. */
+    fun answerApplied()
 
     /** The offer cannot be answered: it does not parse, or has nothing the viewer can receive. */
     fun rejected(message: String)
@@ -47,9 +69,13 @@ internal interface PeerEvents {
     fun mediaFlowing()
 }
 
-/** Makes the peer for an offer; the real one is [WebRtcViewerEngine]. */
-internal fun interface ViewerEngine {
+/** Makes the peers of a view; the real one is [WebRtcViewerEngine]. */
+internal interface ViewerEngine {
+    /** Answers the caller's [offerSdp]. */
     fun open(offerSdp: String, events: PeerEvents): ViewerPeer
+
+    /** Makes the offer for [request], which the caller answers later. */
+    fun offer(request: OfferRequest, events: PeerEvents): OfferedPeer
 }
 
 /** Something that can be stopped. */
@@ -66,6 +92,12 @@ internal fun interface HoldOpener {
 internal interface ViewerOutbox {
     /** Posts the answer; [done] gets true once Port OS accepted it, false when it could not be delivered. */
     fun answer(commandId: String, viewId: String, sdp: String, done: (delivered: Boolean) -> Unit)
+
+    /** Posts the offer the TV made; [done] gets true once Port OS accepted it. */
+    fun offer(commandId: String, viewId: String, sdp: String, done: (delivered: Boolean) -> Unit)
+
+    /** Tells Port OS that the caller's answer was applied. */
+    fun accepted(commandId: String, viewId: String)
 
     fun failed(commandId: String, viewId: String, code: ViewFailure, message: String)
 
@@ -85,4 +117,9 @@ internal interface ViewerEffects {
 }
 
 /** Timings of a view; the defaults are the contract's, tests use them as they are on a virtual clock. */
-internal data class ViewerTiming(val answerTimeoutMillis: Long = 5_000L, val noMediaMillis: Long = 15_000L)
+internal data class ViewerTiming(
+    val answerTimeoutMillis: Long = 5_000L,
+    val noMediaMillis: Long = 15_000L,
+    /** How long an offered view waits for the caller's answer: past the 30 s deadline the offer announced. */
+    val callerAnswerMillis: Long = 35_000L
+)

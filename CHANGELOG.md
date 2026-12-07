@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.0
+
+- rtc-viewer, the reverse direction: the TV can MAKE the offer. `view-session-for-answer` makes the TV create a
+  receive-only video (H.264 preferred) and audio offer plus negotiated data channels and reply with
+  `viewing-offer-generated` once ICE gathering completes (`OFFER_TIMEOUT` after 5 s); `complete-viewing-with-answer`
+  applies the caller's answer (`viewing-answer-accepted`, or `ANSWER_REJECTED`); `send-viewing-data` sends text on an
+  open data channel and never replies. An offered view the caller never answers ends with the new `viewing-ended`
+  reason `NO_ANSWER` after 35 s. `stop-viewing`, `maxDuration`, Back/Home and the connection rules are the same.
+- `reports.viewer` carries `viewerOffer: true`. The Port OS plugin that knows it must deploy before this app.
+
 ## 0.11.0
 
 - rtc-viewer duplex audio: when an offer's audio asks to receive (`sendrecv` or `recvonly`) and the TV has a

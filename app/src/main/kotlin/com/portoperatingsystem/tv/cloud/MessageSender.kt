@@ -42,7 +42,34 @@ internal object Messages {
         commandId
     )
 
-    /** The failure reply to a `view-session-with-offer`; [message] is cut to the 256 characters the plugin takes. */
+    /** The reply to a `view-session-for-answer`: the offer the TV made, with every candidate in [sdp]. */
+    fun viewingOfferGenerated(deviceId: String, commandId: String, viewId: String, sdp: String): JsonObject = message(
+        RTC_VIEWER_NAMESPACE,
+        "viewing-offer-generated",
+        deviceId,
+        buildJsonObject {
+            put("viewId", viewId)
+            put(
+                "offer",
+                buildJsonObject {
+                    put("format", "SDP")
+                    put("value", sdp)
+                }
+            )
+        },
+        commandId
+    )
+
+    /** The reply to a `complete-viewing-with-answer`: the TV applied the answer. */
+    fun viewingAnswerAccepted(deviceId: String, commandId: String, viewId: String): JsonObject = message(
+        RTC_VIEWER_NAMESPACE,
+        "viewing-answer-accepted",
+        deviceId,
+        buildJsonObject { put("viewId", viewId) },
+        commandId
+    )
+
+    /** The failure reply to a view command; [message] is cut to the 256 characters the plugin takes. */
     fun viewSessionFailed(
         deviceId: String,
         commandId: String,
@@ -118,7 +145,15 @@ internal class MessageSender(
     fun viewingAnswerGenerated(commandId: String, viewId: String, sdp: String) =
         post(Messages.viewingAnswerGenerated(deviceId(), commandId, viewId, sdp))
 
-    /** Tells Port OS that a `view-session-with-offer` could not be answered. */
+    /** Answers a `view-session-for-answer` with the TV's offer. */
+    fun viewingOfferGenerated(commandId: String, viewId: String, sdp: String) =
+        post(Messages.viewingOfferGenerated(deviceId(), commandId, viewId, sdp))
+
+    /** Answers a `complete-viewing-with-answer`: the answer was applied. */
+    fun viewingAnswerAccepted(commandId: String, viewId: String) =
+        post(Messages.viewingAnswerAccepted(deviceId(), commandId, viewId))
+
+    /** Tells Port OS that a view command could not be carried out. */
     fun viewSessionFailed(commandId: String, viewId: String, code: ViewFailure, message: String) =
         post(Messages.viewSessionFailed(deviceId(), commandId, viewId, code, message))
 

@@ -16,6 +16,16 @@ internal class SenderOutbox(private val sender: MessageSender, private val execu
         }
     }
 
+    override fun offer(commandId: String, viewId: String, sdp: String, done: (delivered: Boolean) -> Unit) {
+        executor.execute {
+            done(delivered("viewing-offer-generated") { sender.viewingOfferGenerated(commandId, viewId, sdp) })
+        }
+    }
+
+    override fun accepted(commandId: String, viewId: String) {
+        executor.execute { delivered("viewing-answer-accepted") { sender.viewingAnswerAccepted(commandId, viewId) } }
+    }
+
     override fun failed(commandId: String, viewId: String, code: ViewFailure, message: String) {
         executor.execute {
             delivered("view-session-failed") { sender.viewSessionFailed(commandId, viewId, code, message) }

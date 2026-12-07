@@ -72,6 +72,12 @@ keep accepting older app versions, because installed TVs update late.
   Robolectric's ExoPlayer never reaches READY, so tests call `PlaybackService.answerWhenShown` directly. Keep the
   plugin's `playback-result` handling and the failure codes in step with this.
 
+- An offered view (`view-session-for-answer`) counts as "answered" in `ViewerController` once its offer is posted
+  (`hasAnswered`), so ending it sends `viewing-ended`, not `view-session-failed`; the first `answerTimer` is the 5 s
+  gathering limit and is re-armed as the 35 s `NO_ANSWER` wait. `OfferedPeer` (the fake in the controller test too)
+  carries `applyAnswer` and `send`; a view the caller offered takes neither an answer nor data. The reply codes and
+  `reports.viewer.viewerOffer` are decoded strictly by the plugin: it deploys first.
+
 ## Generative UI (`surface/`)
 
 - `surface/PortosTokens.kt` is generated in the monorepo; never edit it. `make sync-tokens MONOREPO=<path>` vendors it

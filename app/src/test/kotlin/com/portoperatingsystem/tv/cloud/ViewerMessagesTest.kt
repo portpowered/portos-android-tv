@@ -39,6 +39,52 @@ class ViewerMessagesTest {
     }
 
     @Test
+    fun theOfferIsAnRtcViewerMessageCorrelatedWithTheCommand() {
+        val message = Messages.viewingOfferGenerated("dev-1", "cmd-1", "view-1", "v=0\r\n")
+
+        assertEquals(
+            json(
+                """
+                {"header":{"namespace":"port1/systems/zero/capability-interfaces/rtc-viewer",
+                           "name":"viewing-offer-generated","version":"1.0"},
+                 "target":{"type":"ROUTE","value":"dev-1"},
+                 "context":{"correlationToken":"cmd-1"},
+                 "payload":{"viewId":"view-1","offer":{"format":"SDP","value":"v=0\r\n"}}}
+                """.trimIndent()
+            ),
+            withoutId(message)
+        )
+    }
+
+    @Test
+    fun theAcceptanceNamesTheViewAndIsCorrelatedWithTheAnswerCommand() {
+        val message = Messages.viewingAnswerAccepted("dev-1", "cmd-2", "view-1")
+
+        assertEquals(
+            json(
+                """
+                {"header":{"namespace":"port1/systems/zero/capability-interfaces/rtc-viewer",
+                           "name":"viewing-answer-accepted","version":"1.0"},
+                 "target":{"type":"ROUTE","value":"dev-1"},
+                 "context":{"correlationToken":"cmd-2"},
+                 "payload":{"viewId":"view-1"}}
+                """.trimIndent()
+            ),
+            withoutId(message)
+        )
+    }
+
+    @Test
+    fun theNewFailureCodesAreSentInTheFailureMessage() {
+        val message = Messages.viewSessionFailed("dev-1", "cmd-3", "view-1", ViewFailure.ANSWER_REJECTED, "no view")
+
+        assertEquals(
+            "ANSWER_REJECTED",
+            message.getValue("payload").jsonObject.getValue("code").jsonPrimitive.content
+        )
+    }
+
+    @Test
     fun theFailureIsAnAndroidTvMessageCorrelatedWithTheCommand() {
         val message = Messages.viewSessionFailed("dev-1", "cmd-1", "view-1", ViewFailure.ANSWER_TIMEOUT, "too slow")
 
@@ -91,10 +137,14 @@ class ViewerMessagesTest {
                 "SESSION_ENDED",
                 "CONNECTION_LOST",
                 "MAX_DURATION",
-                "REPLACED"
+                "REPLACED",
+                "NO_ANSWER"
             ),
             ViewEnd.entries.map { it.name }
         )
-        assertEquals(listOf("OFFER_REJECTED", "ANSWER_TIMEOUT", "INVALID_LEASE"), ViewFailure.entries.map { it.name })
+        assertEquals(
+            listOf("OFFER_REJECTED", "ANSWER_TIMEOUT", "INVALID_LEASE", "OFFER_TIMEOUT", "ANSWER_REJECTED"),
+            ViewFailure.entries.map { it.name }
+        )
     }
 }
