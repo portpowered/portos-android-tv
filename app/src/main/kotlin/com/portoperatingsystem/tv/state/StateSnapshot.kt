@@ -122,5 +122,7 @@ internal data class StateSnapshot(
         put("state", viewer.state.name)
         viewer.viewId?.let { put("viewId", it) }
         put("microphone", viewerMicrophone)
+        // This app can make the offer for a view (`view-session-for-answer`); the plugin declares ENDPOINT_OFFER on it.
+        put("viewerOffer", true)
     }
 }

@@ -9,13 +9,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
- * The one view the TV holds: a state machine over `view-session-with-offer`, `stop-viewing`, the peer's events, the
- * hold on the session's message request and the timers (5 s to answer, 15 s without media, `maxDuration`). Every
+ * The one view the TV holds: a state machine over `view-session-with-offer`, `view-session-for-answer`,
+ * `complete-viewing-with-answer`, `send-viewing-data`, `stop-viewing`, the peer's events, the hold on the session's
+ * message request and the timers (5 s to answer or to gather an offer, 35 s for the caller's answer to an offer, 15 s
+ * without media, `maxDuration`). Every
  * entry point only queues work on [scope], which must run one task at a time (a single-threaded dispatcher), so the
  * view's state is touched by one thread and the peer's own threads never race it.
  *
  * A view that never answered is told to Port OS with `view-session-failed`; one that had answered ends with
- * `viewing-ended`. A new view replaces the current one.
+ * `viewing-ended`. A view the TV offered counts as answered once its offer is posted. A new view replaces the
+ * current one.
  */
 @Suppress("LongParameterList") // Each parameter is a distinct collaborator, wired once in AppGraph.
 internal class ViewerController(
@@ -37,10 +40,13 @@ internal class ViewerController(
         scope.launch {
             when (frame) {
                 is ViewerFrame.View -> start(frame.request)
+                is ViewerFrame.Offer -> startOffer(frame.request)
+                is ViewerFrame.Answer -> applyAnswer(frame)
+                is ViewerFrame.Send -> sendData(frame)
                 is ViewerFrame.Rejected -> outbox.failed(
                     frame.rejection.commandId,
                     frame.rejection.viewId,
-                    ViewFailure.OFFER_REJECTED,
+                    frame.rejection.code,
                     frame.rejection.message
                 )
                 is ViewerFrame.Stop -> current?.takeIf { it.request.viewId == frame.viewId }?.let {
@@ -56,8 +62,9 @@ internal class ViewerController(
     }
 
     /** One view and what it holds. Touched only on [scope]. */
-    internal inner class ActiveView(val request: ViewRequest) : PeerEvents {
+    internal inner class ActiveView(val request: ViewRequest, val offer: OfferRequest? = null) : PeerEvents {
         var peer: ViewerPeer? = null
+        var answerCommandId: String? = null
         var hold: Cancellable? = null
         var hasAnswered = false
         var connected = false
@@ -68,8 +75,16 @@ internal class ViewerController(
 
         override fun answered(sdp: String) = onPeer { answer(this, sdp) }
 
+        override fun offered(sdp: String) = onPeer { offerReady(sdp) }
+
+        override fun answerApplied() = onPeer { answerAccepted() }
+
         override fun rejected(message: String) = onPeer {
-            if (!hasAnswered) fail(this, ViewFailure.OFFER_REJECTED, message)
+            val answering = answerCommandId
+            when {
+                answering != null -> failAnswer(answering, message)
+                !hasAnswered -> fail(this, ViewFailure.OFFER_REJECTED, message)
+            }
         }
 
         override fun connected() = onPeer {
@@ -87,6 +102,45 @@ internal class ViewerController(
             }
         }
 
+        // The offer is complete: post it and wait for the caller's answer, longer than the deadline it announced.
+        fun offerReady(sdp: String) {
+            if (hasAnswered) return
+            hasAnswered = true
+            answerTimer?.cancel()
+            answerTimer = scope.launch {
+                delay(timing.callerAnswerMillis)
+                end(this@ActiveView, ViewEnd.NO_ANSWER)
+            }
+            outbox.offer(request.commandId, request.viewId, sdp) { delivered ->
+                scope.launch {
+                    if (current === this@ActiveView && !delivered) {
+                        Log.w(TAG, "the offer for ${request.viewId} was not delivered; dropping the view")
+                        drop(this@ActiveView)
+                    }
+                }
+            }
+        }
+
+        // The caller's answer applied: from here the view is an answered view.
+        fun answerAccepted() {
+            val commandId = answerCommandId ?: return
+            durationTimer = scope.launch {
+                delay(request.maxDurationSeconds * MILLIS)
+                end(this@ActiveView, ViewEnd.MAX_DURATION)
+            }
+            effects.show()
+            outbox.accepted(commandId, request.viewId)
+        }
+
+        // The answer did not apply: the view cannot connect, so it is dropped after telling the caller.
+        fun failAnswer(commandId: String, message: String) {
+            outbox.failed(commandId, request.viewId, ViewFailure.ANSWER_REJECTED, message)
+            drop(this)
+        }
+
+        /** An offered view that has posted its offer and has not been given an answer yet. */
+        val awaitsAnswer get() = offer != null && hasAnswered && answerCommandId == null
+
         // Peer events arrive on the peer's threads; run them on the controller's, and only for the view still held.
         private fun onPeer(action: ActiveView.() -> Unit) {
             scope.launch { if (current === this@ActiveView) action() }
@@ -94,6 +148,19 @@ internal class ViewerController(
     }
 
     private fun start(request: ViewRequest) {
+        val view = admit(ActiveView(request), ViewFailure.ANSWER_TIMEOUT) ?: return
+        view.peer = engine.open(request.offerSdp, view)
+    }
+
+    private fun startOffer(offer: OfferRequest) {
+        val request = ViewRequest(offer.commandId, offer.viewId, "", null, offer.title, offer.maxDurationSeconds)
+        val view = admit(ActiveView(request, offer), ViewFailure.OFFER_TIMEOUT) ?: return
+        view.peer = engine.offer(offer, view)
+    }
+
+    // Replaces the current view with [view] and starts its gathering timer; null when the TV may not show a screen.
+    private fun admit(view: ActiveView, timeout: ViewFailure): ActiveView? {
+        val request = view.request
         current?.let { end(it, ViewEnd.REPLACED, publish = false) }
         if (!effects.canShow()) {
             outbox.failed(
@@ -103,16 +170,40 @@ internal class ViewerController(
                 "the TV may not open a screen from the background"
             )
             publish()
-            return
+            return null
         }
-        val view = ActiveView(request)
         current = view
         view.answerTimer = scope.launch {
             delay(timing.answerTimeoutMillis)
-            if (!view.hasAnswered) fail(view, ViewFailure.ANSWER_TIMEOUT, "ICE gathering did not finish in time")
+            if (!view.hasAnswered) fail(view, timeout, "ICE gathering did not finish in time")
         }
         publish()
-        view.peer = engine.open(request.offerSdp, view)
+        return view
+    }
+
+    private fun applyAnswer(frame: ViewerFrame.Answer) {
+        val view = current?.takeIf { it.request.viewId == frame.viewId }
+        val peer = view?.peer as? OfferedPeer
+        if (view == null || peer == null || !view.awaitsAnswer) {
+            outbox.failed(
+                frame.commandId,
+                frame.viewId,
+                ViewFailure.ANSWER_REJECTED,
+                "no offered view ${frame.viewId} is waiting for an answer"
+            )
+            return
+        }
+        view.answerCommandId = frame.commandId
+        view.answerTimer?.cancel()
+        peer.applyAnswer(frame.sdp)
+    }
+
+    private fun sendData(frame: ViewerFrame.Send) {
+        val view = current?.takeIf { it.request.viewId == frame.viewId && it.offer != null }
+        val peer = view?.peer as? OfferedPeer
+        if (peer == null || !peer.send(frame.channel, frame.data)) {
+            Log.d(TAG, "dropped data for ${frame.viewId} on ${frame.channel}: no open channel")
+        }
     }
 
     internal fun answer(view: ActiveView, sdp: String) {
@@ -172,7 +263,7 @@ internal class ViewerController(
     }
 
     // Releases everything the view holds and forgets it; sends nothing.
-    private fun drop(view: ActiveView, publish: Boolean = true) {
+    internal fun drop(view: ActiveView, publish: Boolean = true) {
         listOf(view.answerTimer, view.durationTimer, view.mediaTimer).forEach { it?.cancel() }
         view.hold?.cancel()
         view.peer?.close()

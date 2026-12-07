@@ -139,4 +139,120 @@ class ViewerFrameTest {
             assertTrue(rejected(payload).message.contains("maxDuration"), duration)
         }
     }
+
+    private val offerPayload = """{"viewId":"view-1","dataChannels":[{"label":"session","id":0}]}"""
+
+    private fun offerFrame(payload: String) = ViewerFrame.parse(frame(payload, name = "view-session-for-answer"))
+
+    private fun offerRejection(payload: String) = assertIs<ViewerFrame.Rejected>(offerFrame(payload)).rejection
+
+    @Test
+    fun aViewSessionForAnswerIsParsedWithDefaults() {
+        val parsed = assertIs<ViewerFrame.Offer>(offerFrame(offerPayload)).request
+
+        assertEquals(
+            OfferRequest("cmd-1", "view-1", listOf(DataChannelSpec("session", 0)), null, 3600),
+            parsed
+        )
+    }
+
+    @Test
+    fun aViewSessionForAnswerMayHaveNoChannelsAndKeepsTitleAndDuration() {
+        val parsed = assertIs<ViewerFrame.Offer>(
+            offerFrame("""{"viewId":"v","title":"Avatar","maxDuration":30}""")
+        ).request
+
+        assertEquals(emptyList(), parsed.dataChannels)
+        assertEquals("Avatar", parsed.title)
+        assertEquals(30, parsed.maxDurationSeconds)
+    }
+
+    @Test
+    fun aViewSessionForAnswerAcceptsFourChannelsAndTheIdLimits() {
+        val channels = (0..3).joinToString(",") { """{"label":"c$it","id":${it * 341}}""" }
+
+        val parsed = assertIs<ViewerFrame.Offer>(offerFrame("""{"viewId":"v","dataChannels":[$channels]}""")).request
+
+        assertEquals(4, parsed.dataChannels.size)
+        assertEquals(1023, parsed.dataChannels.last().id)
+    }
+
+    @Test
+    fun aMalformedViewSessionForAnswerIsRejectedAsAnOfferRejected() {
+        val bad = listOf(
+            """{"dataChannels":[]}""",
+            """{"viewId":"${"v".repeat(65)}"}""",
+            """{"viewId":"v","dataChannels":"x"}""",
+            """{"viewId":"v","dataChannels":[{"label":"","id":0}]}""",
+            """{"viewId":"v","dataChannels":[{"label":"a","id":1024}]}""",
+            """{"viewId":"v","dataChannels":[{"label":"a","id":-1}]}""",
+            """{"viewId":"v","dataChannels":[{"label":"a"}]}""",
+            """{"viewId":"v","dataChannels":[{"label":"a","id":0},{"label":"a","id":1}]}""",
+            """{"viewId":"v","dataChannels":[{"label":"a","id":0},{"label":"b","id":0}]}""",
+            (0..4).joinToString(",", """{"viewId":"v","dataChannels":[""", "]}") { """{"label":"c$it","id":$it}""" },
+            """{"viewId":"v","title":5}""",
+            """{"viewId":"v","maxDuration":0}""",
+            """{"viewId":"v","maxDuration":3601}"""
+        )
+
+        bad.forEach {
+            val rejection = offerRejection(it)
+            assertEquals(ViewFailure.OFFER_REJECTED, rejection.code, it)
+            assertEquals("cmd-1", rejection.commandId, it)
+        }
+        assertEquals("unknown", offerRejection("{}").viewId)
+    }
+
+    @Test
+    fun aViewSessionForAnswerWithoutACommandIdIsNotParsed() {
+        assertNull(ViewerFrame.parse(frame(offerPayload, name = "view-session-for-answer", id = "")))
+    }
+
+    private fun answerFrame(payload: String, id: String = "cmd-2") =
+        ViewerFrame.parse(frame(payload, name = "complete-viewing-with-answer", id = id))
+
+    @Test
+    fun aCompleteViewingWithAnswerIsParsed() {
+        val parsed = answerFrame("""{"viewId":"view-1","answer":{"format":"SDP","value":{"sdp":"v=0\r\n"}}}""")
+
+        assertEquals(ViewerFrame.Answer("cmd-2", "view-1", "v=0\r\n"), parsed)
+    }
+
+    @Test
+    fun aMalformedAnswerIsRejectedAsAnAnswerRejected() {
+        val bad = listOf(
+            """{"answer":{"format":"SDP","value":{"sdp":"v"}}}""",
+            """{"viewId":"v"}""",
+            """{"viewId":"v","answer":{"format":"JSEP","value":{"sdp":"v"}}}""",
+            """{"viewId":"v","answer":{"format":"SDP","value":"v"}}""",
+            """{"viewId":"v","answer":{"format":"SDP","value":{"sdp":""}}}"""
+        )
+
+        bad.forEach {
+            val rejection = assertIs<ViewerFrame.Rejected>(answerFrame(it)).rejection
+            assertEquals(ViewFailure.ANSWER_REJECTED, rejection.code, it)
+            assertEquals("cmd-2", rejection.commandId, it)
+        }
+        assertNull(answerFrame("""{"viewId":"v"}""", id = ""))
+    }
+
+    private fun sendFrame(payload: String) = ViewerFrame.parse(frame(payload, name = "send-viewing-data", id = ""))
+
+    @Test
+    fun aSendViewingDataNeedsNoCommandId() {
+        assertEquals(
+            ViewerFrame.Send("view-1", "session", "{\"x\":1}"),
+            sendFrame("""{"viewId":"view-1","channel":"session","data":"{\"x\":1}"}""")
+        )
+    }
+
+    @Test
+    fun aSendViewingDataIsDroppedWhenMalformedOrTooLong() {
+        assertNull(sendFrame("""{"channel":"session","data":"x"}"""))
+        assertNull(sendFrame("""{"viewId":"v","data":"x"}"""))
+        assertNull(sendFrame("""{"viewId":"v","channel":"session"}"""))
+        assertNull(sendFrame("""{"viewId":"v","channel":"session","data":5}"""))
+        assertNull(sendFrame("""{"viewId":"v","channel":"session","data":"${"x".repeat(16_385)}"}"""))
+        assertIs<ViewerFrame.Send>(sendFrame("""{"viewId":"v","channel":"session","data":"${"x".repeat(16_384)}"}"""))
+    }
 }

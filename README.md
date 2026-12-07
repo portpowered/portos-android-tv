@@ -370,8 +370,30 @@ Port OS monorepo. Sizes: the WebRTC library adds about 18 MB of native code, so 
 `sessionLease` is optional too: a Port OS session (a shared camera) sends one and the app holds it, while any other
 WebRTC peer (an agent on a computer, say) sends none and the view lasts until it ends another way. A `sessionLease`
 that is sent must carry `messageRequest`.
+**The TV makes the offer** (from 0.12.0, `reports.viewer.viewerOffer`). Three more frames, same envelope; the first two
+need `header.id`:
+
+| Frame | Payload |
+| --- | --- |
+| `view-session-for-answer` | `{"viewId", "dataChannels"?: [{"label", "id"}], "title"?, "maxDuration"?}`: 0 to 4 channels with unique labels (1 to 64 characters) and unique ids (0 to 1023) |
+| `complete-viewing-with-answer` | `{"viewId", "answer": {"format": "SDP", "value": {"sdp": "…"}}}` |
+| `send-viewing-data` | `{"viewId", "channel", "data"}`: text of at most 16384 characters; no reply, ever |
+
+The TV creates a unified-plan peer connection (no ICE servers, gather once) with a receive-only video and a
+receive-only audio transceiver, H.264 first in the video codec preferences (`RtpTransceiver.setCodecPreferences`, in the
+library since 1.3.10), and one data channel per `dataChannels` entry (`ordered`, `negotiated`, the given `id` and
+`label`). It replies `viewing-offer-generated` (`{"viewId", "offer": {"format": "SDP", "value": "…"}}`, every
+candidate inline, correlated with the command) when gathering completes. The offered view waits 35 s for the answer;
+without one it ends with `viewing-ended` `NO_ANSWER`. `complete-viewing-with-answer` for a view that is not an offered
+view of that id waiting for an answer, an answer WebRTC refuses, or a malformed payload gets `view-session-failed`
+`ANSWER_REJECTED`; otherwise `viewing-answer-accepted` (`{"viewId"}`, correlated with the answer command) follows, the
+viewer screen comes forward, and the view behaves like an answered one (`CONNECTING` until media, then `PLAYING`; no
+media for 15 s after connecting, `maxDuration`, Back/Home and `stop-viewing` end it). `send-viewing-data` sends `data`
+as one UTF-8 text message when the current view has that `viewId` and its channel labelled `channel` is open, and
+drops it otherwise. Whatever the far end sends on the channels is ignored.
+
 `stop-viewing` has the same envelope and `payload: {"viewId": "…"}`; it expects no reply, and an unknown `viewId` is
-ignored. A new `view-session-with-offer` replaces the current view.
+ignored. A new `view-session-with-offer` or `view-session-for-answer` replaces the current view.
 
 **App to plugin**, `POST /messages` (the usual envelope, with the command id as `context.correlationToken` where
 shown):
@@ -379,18 +401,21 @@ shown):
 | Message | When | Payload |
 | --- | --- | --- |
 | `rtc-viewer` `viewing-answer-generated`, correlated | ICE gathering completed (the answer carries every candidate; no trickle) | `{"viewId", "answer": {"format": "SDP", "value": {"sdp": "…"}}}` |
-| `android-tv` `view-session-failed`, correlated | The offer could not be answered | `{"viewId", "code": "OFFER_REJECTED" \| "ANSWER_TIMEOUT", "message"}` (message at most 256 characters) |
+| `android-tv` `view-session-failed`, correlated | The offer could not be answered | `{"viewId", "code": "OFFER_REJECTED" \| "ANSWER_TIMEOUT" \| "OFFER_TIMEOUT" \| "ANSWER_REJECTED", "message"}` (message at most 256 characters) |
+| `rtc-viewer` `viewing-offer-generated`, correlated | ICE gathering completed on a view the TV offers | `{"viewId", "offer": {"format": "SDP", "value": "…"}}` |
+| `rtc-viewer` `viewing-answer-accepted`, correlated with the answer command | The caller's answer was applied | `{"viewId"}` |
 | `rtc-viewer` `viewing-ended`, not correlated | A view that had answered ended | `{"viewId", "reason"}` |
 
 `OFFER_REJECTED` covers a payload that fails validation, an offer WebRTC cannot parse or that has no stream to
 receive, a TV that may not open a screen from the background (`make setup-tv`), and a view replaced before it
-answered. `ANSWER_TIMEOUT` is ICE gathering still running 5 seconds after the command. `INVALID_LEASE` is part of the
+answered. `ANSWER_TIMEOUT` is ICE gathering still running 5 seconds after the command. `OFFER_TIMEOUT` is the same for a view the TV offers (ICE gathering still running after 5 seconds).
+`ANSWER_REJECTED` answers a `complete-viewing-with-answer` that cannot be applied (see above). `INVALID_LEASE` is part of the
 contract but never sent: the answer goes out before the hold opens, so a lease the server refuses ends the view with
 `SESSION_ENDED`.
 
 `reason` is one of `STOPPED_BY_USER` (Back or Home on the remote, or anything that stops the viewer screen),
 `STOPPED_BY_REQUEST` (`stop-viewing`), `SESSION_ENDED` (the hold returned), `CONNECTION_LOST` (ICE or the peer failed,
-or no media for 15 seconds after connecting), `MAX_DURATION` and `REPLACED`.
+or no media for 15 seconds after connecting), `MAX_DURATION`, `REPLACED` and `NO_ANSWER` (an offered view whose answer did not arrive within 35 seconds).
 
 **Directions.** The offer decides what flows. The TV receives every stream the offer sends. Its microphone goes back
 only when the offer's first audio section asks to receive (`sendrecv` or `recvonly`, or no direction line) and the TV
@@ -406,7 +431,7 @@ the view with `SESSION_ENDED`; ending the view any other way cancels the call.
 
 **State.** Every report carries `reports.viewer`: `{"state": "IDLE" | "CONNECTING" | "PLAYING"}` plus `viewId` unless
 `IDLE`, and from 0.11.0 `microphone` (whether the TV can send its microphone; the plugin then declares a `SENDRECV`
-audio stream). `CONNECTING` runs from the command until media arrives. A report is sent whenever the state changes. The
+audio stream) and from 0.12.0 `viewerOffer: true` (the app can make the offer). `CONNECTING` runs from the command until media arrives. A report is sent whenever the state changes. The
 plugin decodes report claims strictly, so the plugin release that knows `viewer` must deploy before this app release.
 
 ## Layout

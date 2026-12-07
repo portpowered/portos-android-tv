@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.MediaRecorder
+import android.util.Log
+import java.nio.ByteBuffer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -20,6 +22,7 @@ import org.webrtc.MediaStream
 import org.webrtc.MediaStreamTrack
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
+import org.webrtc.RtpCapabilities
 import org.webrtc.RtpReceiver
 import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
@@ -76,6 +79,15 @@ internal fun microphoneDirection(offerSdp: String, microphone: Boolean): RtpTran
     }
 }
 
+/**
+ * [codecs] with the H.264 ones first (the TV decodes H.264 in hardware), every other codec after them in their
+ * original order. Matching is by codec name, since the receiver capabilities list each profile separately.
+ */
+internal fun h264First(codecs: List<RtpCapabilities.CodecCapability>): List<RtpCapabilities.CodecCapability> {
+    val (h264, others) = codecs.partition { it.name.equals("H264", ignoreCase = true) }
+    return h264 + others
+}
+
 /** Whether the TV has a microphone and the app may record from it (RECORD_AUDIO is granted in the TV's settings). */
 internal fun Context.microphoneAvailable(): Boolean =
     packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE) &&
@@ -110,9 +122,15 @@ internal class WebRtcViewerEngine(private val context: Context, private val scop
         return WebRtcPeer(context.applicationContext, egl, sink, events, scope).also { it.start(offerSdp) }
     }
 
+    override fun offer(request: OfferRequest, events: PeerEvents): OfferedPeer {
+        check(initialized)
+        return WebRtcPeer(context.applicationContext, egl, sink, events, scope).also { it.startOffer(request) }
+    }
+
     private companion object {
         const val STATS_MILLIS = 2_000L
         const val MICROPHONE_TRACK = "microphone"
+        const val TAG = "PortOsViewer"
     }
 
     /** One view's peer connection. Every call comes from the controller's thread. */
@@ -123,7 +141,7 @@ internal class WebRtcViewerEngine(private val context: Context, private val scop
         private val events: PeerEvents,
         private val scope: CoroutineScope
     ) : IgnoringObserver(),
-        ViewerPeer {
+        OfferedPeer {
         private val microphone = context.microphoneAvailable()
 
         // Voice-communication capture with the platform's echo canceller and noise suppressor where the TV has them;
@@ -142,24 +160,86 @@ internal class WebRtcViewerEngine(private val context: Context, private val scop
         private val tracks = mutableListOf<VideoTrack>()
         private var microphoneSource: AudioSource? = null
         private var offerSdp = ""
+        private var offering = false
+        private var gathered = false
+        private val channels = mutableMapOf<String, DataChannel>()
 
         @Volatile private var connection: PeerConnection? = null
         private var stats: Job? = null
         private var bytes = 0L
         private var closed = false
 
-        fun start(offer: String) {
+        private fun create(): PeerConnection? {
             val config = PeerConnection.RTCConfiguration(emptyList()).apply {
                 sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
                 // Non-trickle: the answer carries every candidate, so gathering happens once.
                 continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
             }
             val created = factory.createPeerConnection(config, this)
-            if (created == null) {
-                events.rejected("the WebRTC peer connection could not be created")
+            if (created == null) events.rejected("the WebRTC peer connection could not be created")
+            connection = created
+            return created
+        }
+
+        /** Makes the offer: receive-only video (H.264 first) and audio, and the negotiated data channels. */
+        fun startOffer(request: OfferRequest) {
+            val created = create() ?: return
+            offering = true
+            val receiveOnly = RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY)
+            val video = created.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, receiveOnly)
+            created.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO, receiveOnly)
+            preferH264(video)
+            val opened = request.dataChannels.all { spec ->
+                val init = DataChannel.Init().apply {
+                    ordered = true
+                    negotiated = true
+                    id = spec.id
+                }
+                created.createDataChannel(spec.label, init)?.also { channels[spec.label] = it } != null
+            }
+            if (!opened) {
+                events.rejected("a data channel could not be created")
                 return
             }
-            connection = created
+            created.createOffer(
+                Step("create the offer") { description ->
+                    created.setLocalDescription(Step("set the offer") {}, requireNotNull(description))
+                },
+                MediaConstraints()
+            )
+            stats = scope.launch { pollStats() }
+        }
+
+        // The factory's receiver capabilities list every codec the TV can decode; H.264 goes first in the offer.
+        private fun preferH264(video: RtpTransceiver?) {
+            try {
+                val codecs = factory.getRtpReceiverCapabilities(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO).codecs
+                video?.setCodecPreferences(h264First(codecs))
+            } catch (error: IllegalArgumentException) {
+                Log.w(TAG, "the H.264 codec preference was not applied: ${error.message}")
+            }
+        }
+
+        override fun applyAnswer(sdp: String) {
+            val current = connection
+            if (current == null) {
+                events.rejected("the peer connection is closed")
+                return
+            }
+            current.setRemoteDescription(
+                Step("set the answer") { events.answerApplied() },
+                SessionDescription(SessionDescription.Type.ANSWER, sdp)
+            )
+        }
+
+        override fun send(channel: String, data: String): Boolean {
+            val target = channels[channel]
+            if (closed || target == null || target.state() != DataChannel.State.OPEN) return false
+            return target.send(DataChannel.Buffer(ByteBuffer.wrap(data.toByteArray(Charsets.UTF_8)), false))
+        }
+
+        fun start(offer: String) {
+            val created = create() ?: return
             offerSdp = offer
             created.setRemoteDescription(
                 Step("set the offer") { answerOffer(created) },
@@ -203,7 +283,10 @@ internal class WebRtcViewerEngine(private val context: Context, private val scop
             stats?.cancel()
             tracks.forEach { it.removeSink(sink) }
             tracks.clear()
+            channels.values.forEach { it.close() }
             connection?.close()
+            channels.values.forEach { it.dispose() }
+            channels.clear()
             connection?.dispose()
             connection = null
             microphoneSource?.dispose()
@@ -227,9 +310,14 @@ internal class WebRtcViewerEngine(private val context: Context, private val scop
         }
 
         override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
-            if (state != PeerConnection.IceGatheringState.COMPLETE) return
-            val answer = connection?.localDescription?.description
-            if (answer == null) events.rejected("no answer after ICE gathering") else events.answered(answer)
+            if (state != PeerConnection.IceGatheringState.COMPLETE || gathered) return
+            gathered = true
+            val local = connection?.localDescription?.description
+            when {
+                local == null -> events.rejected("no local description after ICE gathering")
+                offering -> events.offered(local)
+                else -> events.answered(local)
+            }
         }
 
         override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
