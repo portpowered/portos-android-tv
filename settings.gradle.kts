@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "portos-android-tv"
-include(":protocol", ":app")
+include(":protocol", ":app", ":rtcspike")
