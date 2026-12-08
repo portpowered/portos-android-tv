@@ -88,6 +88,19 @@ internal fun h264First(codecs: List<RtpCapabilities.CodecCapability>): List<RtpC
     return h264 + others
 }
 
+/**
+ * Puts H.264 first in [video]'s codec preferences: [factory]'s receiver capabilities list every codec the TV can
+ * decode. A library that refuses the list leaves the default order.
+ */
+internal fun preferH264(factory: PeerConnectionFactory, video: RtpTransceiver?) {
+    try {
+        val codecs = factory.getRtpReceiverCapabilities(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO).codecs
+        video?.setCodecPreferences(h264First(codecs))
+    } catch (error: IllegalArgumentException) {
+        Log.w("PortOsViewer", "the H.264 codec preference was not applied: ${error.message}")
+    }
+}
+
 /** Whether the TV has a microphone and the app may record from it (RECORD_AUDIO is granted in the TV's settings). */
 internal fun Context.microphoneAvailable(): Boolean =
     packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE) &&
@@ -130,7 +143,6 @@ internal class WebRtcViewerEngine(private val context: Context, private val scop
     private companion object {
         const val STATS_MILLIS = 2_000L
         const val MICROPHONE_TRACK = "microphone"
-        const val TAG = "PortOsViewer"
     }
 
     /** One view's peer connection. Every call comes from the controller's thread. */
@@ -165,6 +177,8 @@ internal class WebRtcViewerEngine(private val context: Context, private val scop
         private val channels = mutableMapOf<String, DataChannel>()
 
         @Volatile private var connection: PeerConnection? = null
+
+        @Volatile private var playout: PlayoutChannel? = null
         private var stats: Job? = null
         private var bytes = 0L
         private var closed = false
@@ -188,7 +202,7 @@ internal class WebRtcViewerEngine(private val context: Context, private val scop
             val receiveOnly = RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY)
             val video = created.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, receiveOnly)
             created.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO, receiveOnly)
-            preferH264(video)
+            preferH264(factory, video)
             val opened = request.dataChannels.all { spec ->
                 val init = DataChannel.Init().apply {
                     ordered = true
@@ -208,16 +222,6 @@ internal class WebRtcViewerEngine(private val context: Context, private val scop
                 MediaConstraints()
             )
             stats = scope.launch { pollStats() }
-        }
-
-        // The factory's receiver capabilities list every codec the TV can decode; H.264 goes first in the offer.
-        private fun preferH264(video: RtpTransceiver?) {
-            try {
-                val codecs = factory.getRtpReceiverCapabilities(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO).codecs
-                video?.setCodecPreferences(h264First(codecs))
-            } catch (error: IllegalArgumentException) {
-                Log.w(TAG, "the H.264 codec preference was not applied: ${error.message}")
-            }
         }
 
         override fun applyAnswer(sdp: String) {
@@ -284,8 +288,11 @@ internal class WebRtcViewerEngine(private val context: Context, private val scop
             tracks.forEach { it.removeSink(sink) }
             tracks.clear()
             channels.values.forEach { it.close() }
+            playout?.close()
             connection?.close()
             channels.values.forEach { it.dispose() }
+            playout?.dispose()
+            playout = null
             channels.clear()
             connection?.dispose()
             connection = null
@@ -330,6 +337,16 @@ internal class WebRtcViewerEngine(private val context: Context, private val scop
                 PeerConnection.PeerConnectionState.FAILED -> events.failed()
                 else -> Unit
             }
+        }
+
+        // A peer that offers a `playout` channel hears when the TV draws its video (PlayoutChannel); other channels
+        // the far end opens are ignored. WebRTC calls this on its signalling thread.
+        override fun onDataChannel(channel: DataChannel) {
+            if (channel.label() != PLAYOUT_CHANNEL || closed || playout != null) {
+                channel.dispose()
+                return
+            }
+            playout = PlayoutChannel(channel, scope) { callback -> connection?.getStats(callback) }.also { it.start() }
         }
 
         override fun onTrack(transceiver: RtpTransceiver) {
