@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.0
+
+- rtc-viewer playout reports: when the caller's offer opens a data channel labelled `playout`, the TV answers each
+  `{"ping": n}` with `{"type": "pong", "pong": n, "tvMs"}` and, while the channel is open, sends a playout report
+  every 250 ms: `{"type": "playout", "tvMs", ...}` with the inbound video's `estimatedPlayoutTimestamp`, jitter
+  buffer, decode and frame counts. A caller playing the sound elsewhere (`port msg avatar --local-audio`) holds it
+  until the TV draws the matching picture. Other channels the caller opens are still ignored. No plugin change.
+
 ## 0.12.0
 
 - rtc-viewer, the reverse direction: the TV can MAKE the offer. `view-session-for-answer` makes the TV create a

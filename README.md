@@ -392,6 +392,15 @@ media for 15 s after connecting, `maxDuration`, Back/Home and `stop-viewing` end
 as one UTF-8 text message when the current view has that `viewId` and its channel labelled `channel` is open, and
 drops it otherwise. Whatever the far end sends on the channels is ignored.
 
+**Playout reports** (from 0.13.0). When an offer the TV answers opens a data channel labelled `playout`, the TV
+answers each `{"ping": n}` on it with `{"type": "pong", "pong": n, "tvMs": <TV Unix ms>}` and, while the channel is
+open, sends `{"type": "playout", "tvMs", ...}` every 250 ms with every number of the inbound video's stats among
+`estimatedPlayoutTimestamp` (the NTP time, in the TV's clock, of the frame on screen; libwebrtc gives it only when it
+can map the sender's clock to its own, which needs a round-trip time, so a TV that only receives does not send it), `jitterBufferDelay`, `jitterBufferTargetDelay`, `jitterBufferEmittedCount`,
+`totalDecodeTime`, `totalProcessingDelay`, `framesReceived`, `framesDecoded` and `framesDropped`. A caller that plays
+the sound on another device uses them to play it when the TV draws the picture. Other channels the caller opens are
+ignored.
+
 `stop-viewing` has the same envelope and `payload: {"viewId": "…"}`; it expects no reply, and an unknown `viewId` is
 ignored. A new `view-session-with-offer` or `view-session-for-answer` replaces the current view.
 
